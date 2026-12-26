@@ -70,13 +70,26 @@ const bungkusAkun = isi => `<div class="akun"><span class="lingk a"></span><span
 const tabAkun = a => `<div class="tab rata">${[['masuk', 'Masuk Member'], ['lupa', 'Reset OTP'], ['aktivasi', 'Aktivasi']].map(([k, t]) => `<a href="#/${k}" class="${k === a ? 'ada' : ''}">${t}</a>`).join('')}</div>`;
 function formMasuk(admin) {
   return `<div class="kartu tumpuk"><div class="baris antara"><span class="lenc br">${admin ? ic('shield', 'k') + 'Portal Admin' : 'Portal Member'}</span><a class="tautan" href="#/${admin ? 'masuk' : 'masuk-admin'}">Masuk sebagai ${admin ? 'Member' : 'Admin'}</a></div><div><h1 class="h1">${admin ? 'Masuk Dashboard Admin' : 'Masuk ke Akun Belajar'}</h1><p class="redup">${admin ? 'Kelola member, konten kelas, katalog produk, leads, dan otomasi WhatsApp.' : 'Gunakan username dan password yang telah Anda aktifkan.'}</p></div><div id="galatMasuk"></div>
-  <form id="fmasuk" class="tumpuk" novalidate>${UI.bidang({ n: 'username', l: 'Username', wajib: 1, ph: admin ? 'Masukkan username admin' : 'Contoh: andi1234', ac: 'username' })}<div><div class="baris antara"><label class="label" for="f_password">Password</label><a class="tautan" href="#/lupa">Lupa password?</a></div><div class="dgikon kn" style="margin-top:6px"><input class="inp" id="f_password" type="password" autocomplete="current-password" placeholder="Masukkan password Anda"><button type="button" data-a="intip" aria-label="Tampilkan password">${ic('eye')}</button></div></div><button class="tbl u p">${admin ? 'Masuk ke Dashboard Admin' : 'Masuk'}</button></form></div>`;
+  <form id="fmasuk" class="tumpuk" novalidate>${UI.bidang({ n: 'username', l: 'Username', wajib: 1, ph: admin ? 'Masukkan username admin' : 'Contoh: andi1234', ac: 'username' })}<div><div class="baris antara"><label class="label" for="f_password">Password</label><a class="tautan" href="#/lupa">Lupa password?</a></div><div class="dgikon kn" style="margin-top:6px"><input class="inp" id="f_password" type="password" autocomplete="current-password" placeholder="Masukkan password Anda"><button type="button" data-a="intip" aria-label="Tampilkan password">${ic('eye')}</button></div></div><button class="tbl u p">${admin ? 'Masuk ke Dashboard Admin' : 'Masuk'}</button></form>${admin ? '<div id="google" class="tumpuk m" hidden><div class="atau"><span>atau</span></div><div id="googleTbl"></div></div>' : ''}</div>`;
+}
+function setelahMasuk(admin) { const k = simpanLokal.baca('kembali', '', sessionStorage); sessionStorage.removeItem('kembali'); ke(k && (k.startsWith('#/admin') === !!admin) && !k.startsWith('#/masuk') ? k : admin ? '#/admin/overview' : '#/beranda'); }
+async function pasangGoogle(el) {
+  const cid = (await Api.panggil('auth.googleInfo', {}, { diam: true })).data.client_id; if (!cid) return;
+  if (!(window.google && google.accounts)) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = () => { s.remove(); no(); }; document.head.append(s); });
+  const kotak = $('#google', el); if (!kotak || !kotak.isConnected) return; kotak.hidden = false;
+  google.accounts.id.initialize({ client_id: cid, callback: async r => {
+    const g = $('#galatMasuk'); if (g) g.innerHTML = ''; kotak.classList.add('tunda');
+    try { await Sesi.masukGoogle(r.credential); setelahMasuk(true); }
+    catch (er) { kotak.classList.remove('tunda'); if (g) g.innerHTML = `<div class="catat bad" role="alert">${ic('triangle-alert', 'k')}<span>${esc(er.message)}</span></div>`; }
+  } });
+  google.accounts.id.renderButton($('#googleTbl', el), { theme: 'outline', size: 'large', text: 'signin_with', locale: 'id', width: Math.min(356, kotak.clientWidth) });
 }
 function siapMasuk(el, admin) {
   Api.hangatkan(); const f = $('#fmasuk', el);
+  if (admin) pasangGoogle(el).catch(() => { });                            // belum diaktifkan atau gagal dimuat: form password tetap jalan
   f.onsubmit = async e => {
     e.preventDefault(); const b = $('button.u', f), u = $('#f_username').value.trim(), p = $('#f_password').value, g = $('#galatMasuk'); g.innerHTML = ''; if (!u || !p) { g.innerHTML = `<div class="catat bad" role="alert">${ic('triangle-alert', 'k')}<span>Isi username dan password.</span></div>`; return; }
-    b.classList.add('sibuk'); try { await Sesi.masuk(u, p, admin ? 'admin' : 'member'); const k = simpanLokal.baca('kembali', '', sessionStorage); sessionStorage.removeItem('kembali'); ke(k && (k.startsWith('#/admin') === !!admin) && !k.startsWith('#/masuk') ? k : admin ? '#/admin/overview' : '#/beranda'); }
+    b.classList.add('sibuk'); try { await Sesi.masuk(u, p, admin ? 'admin' : 'member'); setelahMasuk(admin); }
     catch (er) { const kunci = er.kode === 'TERKUNCI'; g.innerHTML = `<div class="catat ${kunci ? 'was' : 'bad'}" role="alert">${ic(kunci ? 'lock' : 'triangle-alert', 'k')}<span>${esc(er.message)}</span></div>`; b.classList.remove('sibuk'); }
   };
 }

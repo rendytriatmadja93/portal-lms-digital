@@ -1,6 +1,6 @@
 /* inti.js — klien API, lapisan data instan, sesi, router, dan komponen antarmuka. */
 'use strict';
-const VERSI = '1.1.0';
+const VERSI = '1.2.0';
 const KFG = window.KONFIG || {}, GAS = String(KFG.GAS_URL || ''), SIAP = /^https?:\/\/\S+$/.test(GAS);
 
 /* ================= alat kecil ================= */
@@ -30,7 +30,7 @@ const hashData = d => { const s = JSON.stringify(d) || ''; let h = 5381; for (le
 const _skrip = {}; const muatSkrip = src => _skrip[src] || (_skrip[src] = new Promise((ok, no) => { const s = document.createElement('script'); s.src = src + '?v=' + VERSI; s.onload = ok; s.onerror = () => { delete _skrip[src]; no(new GalatApi('JARINGAN', 'Gagal memuat bagian aplikasi. Periksa koneksi.')); }; document.head.append(s); }));
 
 /* ================= klien API ================= */
-const BACA = new Set('auth.boot auth.cekAktivasi publik.data member.semua member.pustaka diskusi.list asisten.riwayat admin.list admin.overview member.list tiket.list moderasi.list company.ambil pengaturan.ambil wa.ringkas wa.hitungSasaran kontak.riwayat laporan.data log.list pin.status'.split(' '));
+const BACA = new Set('auth.boot auth.cekAktivasi publik.data member.semua member.pustaka diskusi.list asisten.riwayat admin.list admin.overview member.list tiket.list moderasi.list company.ambil pengaturan.ambil wa.ringkas wa.hitungSasaran kontak.riwayat laporan.data log.list pin.status publik.logo auth.googleInfo google.ambil'.split(' '));
 class GalatApi extends Error { constructor(kode, pesan, fields) { super(pesan || 'Terjadi kesalahan.'); this.kode = kode || 'SERVER'; this.fields = fields || null; } }
 const Bilah = { n: 0, mulai() { if (this.n++ === 0) { const b = $('#bilah'); b.className = ''; void b.offsetWidth; b.className = 'jalan'; } }, selesai() { if (--this.n <= 0) { this.n = 0; const b = $('#bilah'); b.className = 'usai'; setTimeout(() => { if (!this.n) b.className = ''; }, 250); } } };
 const Api = {
@@ -134,9 +134,11 @@ const Sesi = {
   saya: null, boot: null,
   muat() { const s = simpanLokal.baca('sesi', null); if (s && s.token && s.boot) { Api.token = s.token; this.boot = s.boot; this.saya = s.boot.saya; return true; } return false; },
   terapkan(token, boot) { if (token) Api.token = token; this.boot = boot; this.saya = boot.saya; simpanLokal.tulis('sesi', { token: Api.token, boot }); },
-  async masuk(username, password, sebagai) {
+  masuk(username, password, sebagai) { return this._masuk('auth.masuk', { username, password, sebagai }, sebagai); },
+  masukGoogle(credential) { return this._masuk('auth.google', { credential }, 'admin'); },
+  async _masuk(aksi, payload, sebagai) {
     const baca = sebagai === 'admin' ? [['auth.boot', {}], ['admin.overview', PERIODE()], ['member.list', {}]] : [['auth.boot', {}], ['member.semua', {}], ['member.pustaka', {}]];
-    const r = await Api.panggil('auth.masuk', { username, password, sebagai }, { sesudah: baca });
+    const r = await Api.panggil(aksi, payload, { sesudah: baca });
     Data.bersih(); Api.pin = ''; HST = {}; Api.token = r.data.token;
     const b = r.sesudah && r.sesudah[0] && r.sesudah[0].ok ? r.sesudah[0].data : (await Api.panggil('auth.boot')).data;
     this.terapkan(r.data.token, b); (r.sesudah || []).slice(1).forEach((h, i) => { if (h.ok) Data.isi(baca[i + 1][0], baca[i + 1][1], h.data); });
@@ -192,7 +194,7 @@ const Router = {
     const kunciSama = diam && this.html && Object.keys(baru).length && Object.keys(baru).join() === Object.keys(this.blok).join();
     if (kunciSama) Object.keys(baru).forEach(k => { if (baru[k] === this.blok[k]) return; const l = $(`[data-blok="${k}"]`, el), n = $(`[data-blok="${k}"]`, t.content); if (l && n) l.replaceWith(n); });
     else { el.replaceChildren(t.content); if (!diam) { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; } }
-    this.html = html; this.blok = baru;
+    this.html = html; this.blok = baru; IkonApp.cek();
     tahan.forEach(([id, v, f, s]) => { const x = document.getElementById(id); if (!x) return; if (x.type === 'checkbox' || x.type === 'radio') { if (!x.dataset.ikut) x.checked = v; } else if (!x.dataset.ikut) x.value = v; if (f) { x.focus({ preventScroll: true }); try { x.setSelectionRange(s, s); } catch (e) { } } });
     if (H.siap) H.siap(el, data, this.q, diam);
   },
@@ -200,6 +202,37 @@ const Router = {
   _segar() { const H = this.kini; if (!H) return; const d = (H.muat ? H.muat(this.q) : []).map(([a, p]) => Data.intip(a, p)); if (d.some(x => x === null) && !H.langsung) return; if (!this.el || !this.el.isConnected) return; if (!this.html && !H.langsung && d.length) return; this.gambar(d, true); UI.segarkanPanel(); },
   ulang() { this._segar(); }
 };
+/* ================= ikon aplikasi mengikuti logo Company ================= */
+const IkonApp = {
+  GUDANG: 'portal-lms-ikon', sibuk: '', asal: null,
+  cek: tunda(() => IkonApp._cek(), 400),
+  logo() { if (Sesi.boot && Sesi.boot.company) return Sesi.boot.company.logo_id || ''; const d = Data.intip('publik.data', {}); return d ? d.company.logo_id || '' : null; },
+  async _cek() {
+    const id = this.logo(); if (id === null || !window.caches) return;
+    if (!this.asal) this.asal = { ikon: $('link[rel=icon]').href, apple: $('link[rel=apple-touch-icon]').href };
+    try {
+      const g = await caches.open(this.GUDANG), r = await g.match('./ikon-tersimpan.json'), s = r ? await r.json() : null;
+      if (s && s.id === id) return this.tampil(s);
+      if (!id) { if (s) { await g.delete('./ikon-tersimpan.json'); await g.delete('./manifest.json'); this.tampil(null); } return; }
+      if (this.sibuk === id) return; this.sibuk = id;                        // satu percobaan per logo selama aplikasi terbuka
+      const x = (await Api.panggil('publik.logo', {}, { diam: true })).data; if (!x || x.id !== id || !x.isi) return;
+      const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = x.isi; });
+      const gambarIkon = (sisi, isi, latar) => { const c = document.createElement('canvas'); c.width = c.height = sisi; const k = c.getContext('2d'); if (latar) { k.fillStyle = latar; k.fillRect(0, 0, sisi, sisi); } const sk = sisi * isi / Math.max(im.width, im.height), w = im.width * sk, h = im.height * sk; k.drawImage(im, (sisi - w) / 2, (sisi - h) / 2, w, h); return c.toDataURL('image/png'); };
+      const baru = { id, i192: gambarIkon(192, 1), i512: gambarIkon(512, 1), mask: gambarIkon(512, .72, '#fff'), apple: gambarIkon(180, .88, '#fff') };
+      const m = await (await fetch(new URL('./manifest.json?asli=1', location.href), { cache: 'no-cache' })).json();
+      m.icons = [{ src: baru.i192, sizes: '192x192', type: 'image/png' }, { src: baru.i512, sizes: '512x512', type: 'image/png' }, { src: baru.mask, sizes: '512x512', type: 'image/png', purpose: 'maskable' }];
+      await g.put('./manifest.json', new Response(JSON.stringify(m), { headers: { 'Content-Type': 'application/manifest+json' } }));
+      await g.put('./ikon-tersimpan.json', new Response(JSON.stringify(baru)));
+      this.tampil(baru);
+    } catch (e) { }                                                          // server lama / offline: ikon bawaan tetap dipakai
+  },
+  tampil(s) {
+    const tanda = s ? s.id : ''; if (this.kini === tanda) return; const pertama = this.kini === undefined; this.kini = tanda; if (pertama && !s) return;
+    const pasang = (rel, href, tipe) => { const l = document.createElement('link'); l.rel = rel; l.href = href; if (tipe) l.type = tipe; const lama = $(`link[rel="${rel}"]`); if (lama) lama.replaceWith(l); else document.head.append(l); };
+    pasang('icon', s ? s.i192 : this.asal.ikon, s ? 'image/png' : 'image/svg+xml'); pasang('apple-touch-icon', s ? s.apple : this.asal.apple); pasang('manifest', './manifest.json');
+  }
+};
+
 const ke = h => { if (location.hash === h) Router.tampil(); else location.hash = h; };
 
 /* ================= kerangka (sidebar, topbar, navigasi bawah) ================= */
@@ -213,23 +246,38 @@ const Rangka = {
   merek(c) { const l = c && gambar(c.logo_id, 200); return `<span class="lg">${l ? `<img src="${esc(l)}" alt="">` : ic('graduation-cap', 'k')}</span><span class="teks potong">${esc((c && c.nama) || 'Portal LMS Digital')}</span>`; },
   pasang(H, id) {
     const app = $('#app');
-    if (H.area === 'publik' || H.area === 'akun') { if (this.area !== H.area) { app.innerHTML = '<div id="isi-publik" tabindex="-1"></div>'; this.area = H.area; } return $('#isi-publik'); }
+    if (H.area === 'publik' || H.area === 'akun') { Tema.pakai(false); if (this.area !== H.area) { app.innerHTML = '<div id="isi-publik" tabindex="-1"></div>'; this.area = H.area; } return $('#isi-publik'); }
     if (this.area !== H.area) {
       this.area = H.area; const u = Sesi.saya, ciut = simpanLokal.baca('ciut', false);
       app.innerHTML = `<div class="rangka ${ciut ? 'ciut' : ''}"><aside class="sisi" id="sisi"><div class="atas"><a class="merek" id="merek" href="#/${H.area === 'admin' ? 'admin/overview' : 'beranda'}"></a><button class="tbl g s ik ciutkan" data-a="ciut" aria-label="Perkecil atau perbesar menu">${ic('panel-left-close', 'k')}</button></div><nav id="menu" aria-label="Menu utama"></nav><div class="bawah"><button class="mn" data-a="keluar" title="Keluar">${ic('log-out')}<span class="teks">Keluar</span></button></div></aside><div class="tirai" data-a="laci"></div>
-        <div style="min-width:0"><header class="atasan"><div class="mulur"><h1 class="potong" id="jdl"></h1><p class="redup kecil sub potong" id="sub"></p></div><div id="alat" class="baris r"></div><div class="bel"><button class="tbl ik" data-a="bel" aria-label="Pemberitahuan">${ic('bell')}</button><span id="titik"></span></div><div class="bel"><button class="baris r profil" data-a="menuProfil" aria-label="Menu akun" style="min-height:44px"><span class="ava">${esc(inisial(u.nama))}</span><span class="teks" style="text-align:left;max-width:140px"><span class="h4 potong" style="display:block">${esc(u.nama)}</span><span class="redup kecil">${u.role === 'admin' ? 'Administrator' : 'Member'}</span></span>${ic('chevron-down', 'k')}</button></div></header>
+        <div style="min-width:0"><header class="atasan"><div class="mulur"><h1 class="potong" id="jdl"></h1><p class="redup kecil sub potong" id="sub"></p></div><div id="alat" class="baris r"></div><button class="tbl ik tema-tbl" data-a="tema"></button><div class="bel"><button class="tbl ik" data-a="bel" aria-label="Pemberitahuan">${ic('bell')}</button><span id="titik"></span></div><div class="bel"><button class="baris r profil" data-a="menuProfil" aria-label="Menu akun" style="min-height:44px"><span class="ava">${esc(inisial(u.nama))}</span><span class="teks" style="text-align:left;max-width:140px"><span class="h4 potong" style="display:block">${esc(u.nama)}</span><span class="redup kecil">${u.role === 'admin' ? 'Administrator' : 'Member'}</span></span>${ic('chevron-down', 'k')}</button></div></header>
         <main id="isi" tabindex="-1"></main></div><nav class="nbawah" id="nbawah" aria-label="Navigasi cepat"></nav></div>`;
     }
-    $('.rangka').classList.remove('buka'); this.id = id; this.H = H; this.segarkan(); return $('#isi');
+    Tema.pakai(true); $('.rangka').classList.remove('buka'); this.id = id; this.H = H; this.segarkan(); return $('#isi');
   },
   segarkan() {
     if (this.area !== 'member' && this.area !== 'admin') return; const b = Sesi.boot, H = this.H, l = b.lencana || {}, n = { 'admin/helpdesk': l.tiket, 'admin/leads': l.leads, 'admin/moderasi': l.moderasi }, aktif = H.menu || this.id;
-    $('#merek').innerHTML = this.merek(b.company);
-    $('#menu').innerHTML = MENU[this.area].map(m => `<a class="mn ${m[0] === aktif ? 'ada' : ''}" href="#/${m[0]}" title="${m[2]}" ${m[0] === aktif ? 'aria-current="page"' : ''}>${ic(m[1])}<span class="teks">${m[2]}</span>${n[m[0]] ? `<span class="n">${n[m[0]] > 99 ? '99+' : n[m[0]]}</span>` : ''}</a>`).join('');
-    $('#nbawah').innerHTML = BAWAH[this.area].map(i => { const m = MENU[this.area].find(x => x[0] === i); return `<a href="#/${i}" class="${i === aktif ? 'ada' : ''}">${ic(m[1])}<span>${m[2].split(' ')[0]}</span></a>`; }).join('') + `<button data-a="laci">${ic('menu')}<span>Menu</span></button>`;
+    const pasang = (s, h) => { const e = $(s); if (e._h !== h) { e.innerHTML = h; e._h = h; } };
+    const tandai = s => $$(s + ' a').forEach(a => { const ya = a.getAttribute('href') === '#/' + aktif; a.classList.toggle('ada', ya); if (ya) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    pasang('#merek', this.merek(b.company)); IkonApp.cek();
+    pasang('#menu', MENU[this.area].map(m => `<a class="mn" href="#/${m[0]}" title="${m[2]}">${ic(m[1])}<span class="teks">${m[2]}</span>${n[m[0]] ? `<span class="n">${n[m[0]] > 99 ? '99+' : n[m[0]]}</span>` : ''}</a>`).join('')); tandai('#menu');
+    pasang('#nbawah', BAWAH[this.area].map(i => { const m = MENU[this.area].find(x => x[0] === i); return `<a href="#/${i}">${ic(m[1])}<span>${m[2].split(' ')[0]}</span></a>`; }).join('') + `<button data-a="laci">${ic('menu')}<span>Menu</span></button>`); tandai('#nbawah');
     $('#jdl').textContent = typeof H.judul === 'function' ? H.judul() : H.sapa ? 'Selamat datang, ' + Sesi.saya.nama.split(' ')[0] : H.judul; $('#sub').textContent = H.sub || ''; $('#alat').innerHTML = H.alat ? H.alat() : '';
     const ada = this.area === 'admin' ? (l.tiket || l.leads || l.moderasi) : (() => { const d = Data.intip('member.semua', {}), p = d && d.pengumuman[0]; return p && simpanLokal.baca('dibaca', '') !== p.id; })(); $('#titik').innerHTML = ada ? '<b></b>' : '';
   }
+};
+
+/* ================= tema terang / gelap (hanya halaman member dan admin) ================= */
+const Tema = {
+  dalam: false,
+  gelap: () => simpanLokal.baca('tema', 'terang') === 'gelap',
+  pakai(dalam) {
+    this.dalam = dalam; const g = dalam && this.gelap(), h = document.documentElement, t = $('.tema-tbl'), m = $('meta[name=theme-color]');
+    if (g) h.dataset.tema = 'gelap'; else delete h.dataset.tema;
+    if (m) m.content = g ? '#101a30' : '#1565FF';
+    if (t && t._g !== this.gelap()) { t._g = this.gelap(); t.innerHTML = ic(t._g ? 'sun' : 'moon'); const l = t._g ? 'Ganti ke mode terang' : 'Ganti ke mode gelap'; t.setAttribute('aria-label', l); t.title = l; }
+  },
+  ganti() { simpanLokal.tulis('tema', this.gelap() ? 'terang' : 'gelap'); this.pakai(this.dalam); }
 };
 
 /* ================= komponen ================= */
@@ -335,6 +383,7 @@ const Grafik = {
 /* ================= kejadian global ================= */
 const Aksi = {
   cobaLagi() { Router.kini && Router.kini.muat && Router.kini.muat(Router.q).forEach(([a, p]) => { delete Data.jalan[Data.kunci(a, p)]; }); Router.tampil(); },
+  tema() { Tema.ganti(); },
   ciut() { const r = $('.rangka'); simpanLokal.tulis('ciut', r.classList.toggle('ciut')); },
   laci() { $('.rangka').classList.toggle('buka'); },
   async keluar() { if (!await UI.konfirmasi('Keluar dari akun ini? Data yang tersimpan di perangkat ikut dihapus.', { ya: 'Keluar' })) return; const a = Sesi.saya.role === 'admin'; Sesi.keluar(); ke(a ? '#/masuk-admin' : '#/masuk'); },
